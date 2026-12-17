@@ -1,0 +1,67 @@
+
+import numpy as np
+import matplotlib.pyplot as plt
+import seaborn as sns
+
+from sklearn.datasets import load_iris
+from sklearn.model_selection import train_test_split
+from sklearn.ensemble import RandomForestClassifier, GradientBoostingClassifier
+from sklearn.metrics import accuracy_score, classification_report, confusion_matrix
+
+# Load dataset
+data = load_iris()
+X, y = data.data, data.target
+
+# Split dataset
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.2, random_state=42
+)
+
+# Initialize models
+models = {
+    "Random Forest": RandomForestClassifier(n_estimators=100, random_state=42),
+    "Gradient Boosting": GradientBoostingClassifier(
+        n_estimators=100, learning_rate=0.1, random_state=42
+    )
+}
+
+predictions = {}
+
+# Train and evaluate models
+for name, model in models.items():
+    model.fit(X_train, y_train)
+    predictions[name] = model.predict(X_test)
+
+    print(name, "Accuracy:", accuracy_score(y_test, predictions[name]))
+    print("\n", name, "Classification Report:\n",
+          classification_report(y_test, predictions[name]))
+
+# Confusion matrices
+plt.figure(figsize=(12, 5))
+
+for i, (name, pred) in enumerate(predictions.items(), 1):
+    plt.subplot(1, 2, i)
+    sns.heatmap(confusion_matrix(y_test, pred), annot=True,
+                fmt='d', cmap=['Blues', 'Greens'][i-1])
+    plt.title(name + " Confusion Matrix")
+    plt.xlabel("Predicted")
+    plt.ylabel("Actual")
+
+plt.tight_layout()
+plt.show()
+
+# Feature importance comparison
+x = np.arange(X.shape[1])
+plt.figure(figsize=(10, 4))
+
+for i, (name, model) in enumerate(models.items()):
+    plt.bar(x + (i - 0.5) * 0.3, model.feature_importances_,
+            0.3, label=name)
+
+plt.xticks(x, data.feature_names, rotation=45)
+plt.ylabel("Feature Importance")
+plt.title("Feature Importance Comparison")
+plt.legend()
+plt.tight_layout()
+plt.show()
+  

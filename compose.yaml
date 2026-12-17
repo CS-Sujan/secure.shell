@@ -1,0 +1,136 @@
+name: secureshield
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: secureshield
+      POSTGRES_USER: secureshield
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run scripts/Initialize-Environment.ps1 first}
+      APP_DATABASE_PASSWORD: ${DATABASE_APP_PASSWORD:?Initialize .env first}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U secureshield -d secureshield"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+    networks: [private]
+    restart: unless-stopped
+
+  minio:
+    build:
+      context: .
+      dockerfile: infrastructure/minio.Dockerfile
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?Run scripts/Initialize-Environment.ps1 first}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?Run scripts/Initialize-Environment.ps1 first}
+    ports:
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
+    volumes:
+      - minio_data:/data
+    networks: [private]
+    restart: unless-stopped
+
+  migrate:
+    profiles: [tools]
+    build:
+      context: .
+      dockerfile: src/SecureShield.Api/Dockerfile
+      target: migrate
+    environment:
+      ConnectionStrings__DefaultConnection: Host=postgres;Port=5432;Database=secureshield;Username=secureshield;Password=${POSTGRES_PASSWORD:?Initialize .env first}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [private]
+
+  minio-init:
+    image: minio/mc:RELEASE.2025-08-13T08-35-41Z
+    entrypoint: [/bin/sh, /init.sh]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?Initialize .env first}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?Initialize .env first}
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:?Initialize .env first}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:?Initialize .env first}
+    volumes:
+      - ./infrastructure/minio-init.sh:/init.sh:ro
+      - ./infrastructure/minio-policy.json:/policy.json:ro
+    depends_on: [minio]
+    networks: [private]
+
+  api:
+    build:
+      context: .
+      dockerfile: src/SecureShield.Api/Dockerfile
+      target: runtime
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ASPNETCORE_HTTP_PORTS: "8080"
+      ConnectionStrings__DefaultConnection: Host=postgres;Port=5432;Database=secureshield;Username=secureshield_app;Password=${DATABASE_APP_PASSWORD:?Initialize .env first}
+      JWT_KEY: ${JWT_KEY:?Initialize .env first}
+      VAULT_KEY: ${VAULT_KEY:?Initialize .env first}
+      AUDIT_KEY: ${AUDIT_KEY:?Initialize .env first}
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:?Initialize .env first}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:?Initialize .env first}
+      AI_BASE_URL: http://forensics:8000/
+      FORENSICS_API_KEY: ${FORENSICS_API_KEY:?Initialize .env first}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:?Initialize .env first}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Initialize .env first}
+      SECURE_COOKIES: ${SECURE_COOKIES:-true}
+      STATE_DIRECTORY: /data
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+      forensics:
+        condition: service_healthy
+    volumes:
+      - api_state:/data
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks: [private]
+    restart: unless-stopped
+
+  forensics:
+    build: ./services/forensics
+    environment:
+      FORENSICS_API_KEY: ${FORENSICS_API_KEY:?Initialize .env first}
+      MODEL_DIRECTORY: /models
+      ELA_MODEL_PATH: /models/ela-model.json
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+    volumes:
+      - ./models:/models:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/live', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 3g
+    cpus: 2
+    networks: [private]
+    restart: unless-stopped
+
+networks:
+  private:
+    internal: true
+
+volumes:
+  postgres_data:
+  minio_data:
+  api_state:

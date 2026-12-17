@@ -1,0 +1,15 @@
+.env
+.tools/
+.venv/
+**/bin/
+**/obj/
+**/__pycache__/
+.pytest_cache/
+*.user
+*.log
+TestResults/
+data/
+.data/
+models/
+datasets/
+*.key
